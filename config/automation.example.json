@@ -1,0 +1,19 @@
+{
+  "handlers": {
+    "lead": "adapters/cli.py",
+    "worker": "adapters/cli.py",
+    "reviewer": "adapters/cli.py"
+  },
+  "hours": 8,
+  "max_calls": 36,
+  "max_parallel": 2,
+  "low_water": 1,
+  "target": 4,
+  "plan_rounds": 0,
+  "poll_seconds": 10,
+  "idle_seconds": 0,
+  "timeout_seconds": 600,
+  "max_retries": 2,
+  "retry_seconds": 30,
+  "max_rework": 3
+}
