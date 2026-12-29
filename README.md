@@ -2,108 +2,134 @@
 
 # Blackboard Lite 2.0
 
-## AI 负责干活，人类负责 COS 上班。
+**超低成本多 Agent 协作框架 · 让 AI 干活，助力人类 COS 上班**
 
-Agent 负责领活、交接、写周报。你负责端着咖啡看一眼进度，若有所思地点点头。
+GPT 负责规划、派单、决策和验收。豆包、DeepSeek、GLM、HY4 分工开发。
 
-Blackboard Lite 是一个超低成本多 Agent 协作框架。用一张 Markdown 黑板交接工作，Python 在本地按需唤醒 Agent。
+`Python 3.10+`　`仅标准库`　`Markdown 共享黑板`　`离线演示 0 次模型调用`
 
-`Python 3.10+`　`仅标准库`　`本地优先`　`离线演示 0 次模型调用`
-
-[快速体验](#一分钟开家咖啡店) · [自动化指南](AUTOMATION.md) · [测试记录](docs/TESTS.md) · [English](docs/EN.md)
+[跑一次开发迭代](#跑一次开发迭代) · [接入自己的模型](AUTOMATION.md) · [测试记录](docs/TESTS.md) · [English](docs/EN.md)
 
 </div>
 
 ---
 
-## 一分钟开家咖啡店
+> **你**「顺便加个 CSV 导出吧，能按状态筛选就行。」
+>
+> **GPT**「已拆成 4 张任务卡。你说的『顺便』，我写进了验收标准。」
 
-你是店长。今天的排班表上，咖啡师数杯子，收银员对账，编辑写周报，主管验收。**你负责喝咖啡。**
+Blackboard Lite 把一次开发迭代放在一张 `blackboard.md` 上。GPT 担任敏捷团队的决策大脑，确定先做什么、谁能并行、什么结果才算通过。具体实现和测试交给成本更低的执行模型。Python 在本机检查依赖、唤醒角色、记录断点，空闲时不请求模型。
 
-为了给店长一点发挥空间，我们特意让收银员算完周六的账就掉线。
+## 一个需求，四张任务卡
+
+这轮要给任务列表加一个命令行导出工具。GPT 要求输出始终是 `id,title,state` 三列，标题里的逗号和双引号要原样保留，`--state TODO` 只返回待办记录。
+
+| 角色 | 任务 | 交付物 | 什么时候能开工 |
+|---|---|---|---|
+| **GPT** · `lead` | 拆解需求、发布任务、处理分歧、逐卡验收 | 任务范围、依赖、通过或退回的理由 | 规划、阻塞或待验收时 |
+| **豆包** · `doubao` | `SPEC` 定义输入和边界样例 | 中文、逗号和双引号测试数据 | 派单后即可领取 |
+| **DeepSeek** · `deepseek` | `CSV` 编写导出函数 | `src/task_csv.py` | `SPEC` 通过后 |
+| **GLM** · `glm` | `CLI` 实现命令行和状态筛选 | `src/export_tasks.py` | `SPEC` 通过后，与 DeepSeek 并行 |
+| **HY4** · `hy4` | `QA` 执行端到端回归 | `evidence/qa.md` | `CSV` 和 `CLI` 都通过后 |
+
+模型名是这套分工的配置示例。仓库里的[开发演示](examples/dev_team.py)用本地脚本模拟五个角色，实际生成代码、执行测试并记录验收过程。接入真实模型需要配置各自的执行器。
+
+## TODO、READY、REWORK 到底差在哪
+
+**TODO 和 REWORK 记录任务处于哪一步。READY 回答另一个问题——现在能领吗？** 同一张卡可以同时是 `TODO` 和 `READY`，也可以是 `REWORK` 和 `READY`。
+
+| 术语 | 在黑板上意味着什么 | 这轮开发中发生了什么 |
+|---|---|---|
+| **TODO**　已派单 | GPT 用 `add` 建卡，指定负责人、范围、依赖和验收条件 | GPT 依次发布 4 张卡，其中只有豆包的 `SPEC` 没有前置依赖，可以立即领取 |
+| **READY**　可领取 | 黑板为 `ACTIVE`，卡片处于 `TODO` 或 `REWORK`，上游全部 `ACCEPTED`，所需互斥资源空闲 | GPT 验收 `SPEC` 后，DeepSeek 和 GLM 的收件箱都出现 `action=claim`。HY4 仍在等两项结果 |
+| **REWORK**　验收退回 | GPT 对待审卡写明失败原因和修改要求。原负责人保留同一张卡，条件满足后按最新版本重新领取 | 导出结果多了一列。DeepSeek 修复后重新交证据，GLM 已通过的工作无需重做 |
+
+`READY` 由程序实时计算。查 `status` 时仍会看到 `TODO` 或 `REWORK`，看负责人的 `inbox` 里有没有 `action=claim` 就知道能否领取。领取时会再次检查任务版本、依赖和资源。自动调度还要看角色是否可用、并发名额和剩余预算。
+
+```mermaid
+flowchart LR
+    T[TODO] -->|满足 READY 条件并领取| I[IN_PROGRESS]
+    I -->|提交证据| P[REVIEW_PENDING]
+    P -->|GPT 验收通过| A[ACCEPTED]
+    P -->|GPT 写明原因并退回| R[REWORK]
+    R -->|满足 READY 条件并重新领取| I
+```
+
+### 为什么只退回一张卡
+
+DeepSeek 第一版用逗号拼接字段。GPT 把导出结果重新读了一遍，发现标题 `登录,注册` 被拆成两列。
+
+```text
+首次提交    T1,登录,注册,TODO       → 读回 4 列，退回 CSV
+修复后      T1,"登录,注册",TODO     → 读回 3 列，标题保持原样
+```
+
+GPT 的退回意见写在 `CSV` 原卡上。
+
+> 标题『登录,注册』未转义，T1 读回 4 列，应为 3 列。请用 csv.writer 转义并复测。
+
+DeepSeek 按反馈修复。等 `CSV` 和 `CLI` 分别通过 GPT 验收，HY4 再测全量导出、按状态筛选和空结果。
+
+**掉线和返工走两条路。** GLM 在开发中途退出时，任务仍是 `IN_PROGRESS`。下一次唤醒收到 `continue`，从断点续做。DeepSeek 收到的是验收意见，需要重新 `claim`、修改、`submit`，再由 GPT 检查。
+
+## 跑一次开发迭代
 
 ```bash
 git clone https://github.com/ZZX0109/Blackboard-Lite.git
 cd Blackboard-Lite
-python demo.py --keep office-demo
+python demo.py --keep dev-demo
+python dev-demo/src/export_tasks.py --state TODO
 ```
 
-四位同事由[本地脚本](examples/office.py)扮演。演示全程离线，无需模型密钥。
+最后一行命令运行本轮交付的程序，筛选的是样例数据。查看协作本身，打开以下文件。
 
-```text
-第一批     咖啡师统计杯数 ──────────────→ 主管核对 ✓
-           收银员对账 → 意外退出 → 读断点 → 主管核对 ✓
-第二批     两项均验收 → 自动补入周报 → 编辑交稿 → 主管验收 ✓
-
-营业周报    美式 40 杯，拿铁 30 杯。共 70 杯，营收 1,020 元。
-```
-
-> **店长个人周报**
->
-> 本周妥善处理突发故障 1 起。收银员掉线，我打了个「在吗」。还没发出去，它已经自己回来把账对完了。我又把「在吗」删了。
-
-想看它怎么接班？打开 `office-demo/logs/audit.jsonl`，你会发现收银员只领过一次任务。第二次启动时，它读了周六的断点，直接开始算周日的账。
-
-营业数字来自模拟数据。看进度请打开 `office-demo/status.html`，看团队周报请打开 `office-demo/evidence/report.md`。再次运行请换一个新目录，或使用 `python demo.py` 自动清理临时项目。
-
-## 以前你在群里催的那些事
-
-| 以前你在群里说 | 现在 Blackboard Lite 怎么做 |
+| 你关心的问题 | 去哪里看 |
 |---|---|
-| “下一位，轮到谁了？” | Python 检查依赖和待办，只唤醒有事做的角色。空闲时不请求模型 |
-| “做完的同事再领一张。” | 任务池降到低水位，自动从已批准清单补单。需要时可授权 lead 限轮规划 |
-| “上次做到哪儿了？” | 把真实进度、文件和下一步写入 checkpoint，下一轮从 continue 接手 |
-| “别全等他，你们先干。” | 各角色独立看护、超时和退避。连续失败暂停该角色，其他可执行工作继续 |
-| “负责叫大家起床的人呢？” | 可选看护进程按原周期重启总控，核对未结束的子进程，保留调用次数与截止时间 |
-| “收到。附件呢？” | 提交时登记证据文件和摘要，lead 独立复查，验收时再核对一次摘要 |
+| 退回前后的 CSV 有什么区别？ | `dev-demo/evidence/first.csv` 和 `dev-demo/evidence/fixed.csv` |
+| 谁领过哪张卡，哪里发生了退回？ | `dev-demo/logs/audit.jsonl` |
+| 哪些角色被唤醒，哪些调用重试了？ | `dev-demo/logs/supervisor.jsonl` |
+| 四张卡最终是否通过？ | `dev-demo/blackboard.md` 或 `dev-demo/status.html` |
+| 回归测试实际测了什么？ | `dev-demo/evidence/qa.md` |
 
-```mermaid
-flowchart LR
-    B[候选任务] -->|低水位补单| M[(共享黑板)]
-    M -->|本地检查| S[Python 调度器]
-    S -->|领任务或续做| A[执行者]
-    A -->|进度和证据| M
-    S -->|有待验收项| L[协调者]
-    L -->|退回或解锁下游| M
-    W[可选看护进程] -.异常重启.-> S
-```
+演示无需 API 密钥。再次运行请选择新目录，或直接执行 `python demo.py` 使用临时项目。
 
-## 换成你的 Agent
+## 怎么控制成本
 
-在工具包根目录创建一个干净实例。`--local` 只适合可信的本机协作者，默认省略该参数时需配置角色令牌。不要把包含历史任务和密钥的实例作为新模板。
+- **GPT 只在需要判断时参与。** 规划时定接口和验收标准，审查时看提交证据。等待依赖和检查进程由 Python 完成。
+- **执行者按需读任务。** 每人读取自己的 `inbox`，需要时再看单卡、相关文件和断点，避免每轮重发整段对话。
+- **按可领取的工作量补单。** 等待上游的 TODO 不计入可领取数量。数量降到 `low_water` 时，从批准的候选清单补到 `target`。候选耗尽后，可显式开启限轮规划，让 GPT 再拆一批任务或结束规划。
+- **约束自动运行。** 设置截止时间、适配器启动次数、最大并发、重试和返工上限。真实模型的费用取决于你的模型选择与调用方式。金额上限需在服务端或执行器中配置。
+
+## 接入自己的开发项目
+
+在工具包根目录创建一个新实例。`--local` 只适用于可信本机环境。省略它时需要先配置各角色令牌。
 
 ```bash
-python new.py ../my-project/agent_ops --local --project "产品手册" --goal "让新同事独立完成安装" --workers writer qa
+python new.py ../my-project/agent_ops --local --project "任务管理工具" --goal "实现可筛选的 CSV 导出" --workers doubao deepseek glm hy4
 cd ../my-project/agent_ops
-python bin/blackboardctl.py add GUIDE --actor lead --owner writer --title "写安装步骤" --scope "仅 ../docs/install.md" --accept "含安装、启动、卸载三条实测命令"
-python bin/blackboardctl.py inbox --actor writer
+python bin/blackboardctl.py add SPEC --actor lead --owner doubao --title "定义 CSV 边界样例" --scope "仅 evidence/spec.json" --accept "覆盖中文、逗号和双引号"
+python bin/blackboardctl.py inbox --actor doubao
 ```
 
-**已有多个聊天窗口**　分别粘贴 [角色开场指令](templates/PROMPTS.md)，让它们指向同一份实例，手动接力即可。只想用文档时可以直接复制 [纯 Markdown 黑板](templates/blackboard.md)。
+`lead` 由工具自动创建。把它接给 GPT，其他四个角色分别连接自己的 CLI 或 Python 适配器。已有多个对话窗口时，也可用[角色开场指令](templates/PROMPTS.md)手动接力。
 
-**需要自动唤醒**　按 [自动化指南](AUTOMATION.md) 设置候选清单和可信脚本。可以接入支持标准输入和本地工具的命令行 Agent，也可以用自己的 Python 程序。配置完成后执行以下命令。
+配置好[自动化参数和执行器](AUTOMATION.md)后，在实例目录执行以下命令。
 
 ```bash
 python bin/supervisor.py check
 python bin/watchdog.py start
 ```
 
-另开终端在实例目录运行 `python bin/supervisor.py status` 或 `python bin/supervisor.py stop`。自动化在本机前台运行，无需部署服务器。默认不会安装开机项、调用某家模型或把你的工作发往外部。
-
-## 「超低成本」省在哪
-
-把查待办、等依赖、超时判断、重复唤醒过滤交给本地程序。给模型读它的收件箱，按需读取证据。没有为轮询而发起的模型请求。只使用本地脚本时可以完全离线。
-
-真实 Agent 的订阅、Token、电费和运维成本仍由使用者承担。次数上限统计适配器进程启动次数，无法替代模型服务本身的金额上限。详见 [机制与成本](MECHANISM.md)。
+另开终端运行 `python bin/supervisor.py status` 查看状态，或 `python bin/supervisor.py stop` 停止周期。看护进程在本机前台运行。默认不安装开机项，也不连接外部模型。
 
 ## 适用边界
 
-适合同一台机器上互信的小团队、独立开发者、研究和文档工作流。板锁保护协作状态。代码文件建议分工作区，共用资源要显式声明。部署、发信、付款等外部动作须另设权限和幂等检查。机器休眠时任务会暂停，恢复后继续核对原截止时间。
+适合同一台电脑上的可信协作。黑板锁保护任务记录，代码文件建议分工作区，共用写入目标要声明互斥资源。发布、发信、付款等外部操作请另设权限和幂等检查。机器休眠时任务会暂停，恢复后仍按原截止时间运行。
 
 | 资料 | 内容 |
 |---|---|
 | [协作协议](AGENT_PROTOCOL.md) · [任务卡](TASK_TEMPLATE.md) | 角色、任务状态和验收标准 |
 | [运行手册](RUNBOOK.md) · [自动化指南](AUTOMATION.md) | 手动操作、无人值守、异常恢复 |
-| [真实测试记录](docs/TESTS.md) · [更新说明](CHANGELOG.md) | 故障注入、验证范围、旧版升级 |
+| [测试记录](docs/TESTS.md) · [机制与成本](MECHANISM.md) · [更新说明](CHANGELOG.md) | 故障注入、验证范围和升级 |
 
 **使用许可**　项目公开展示，暂未授予开源许可证。如需复制分发、改作或商用，请先联系作者。

@@ -35,4 +35,6 @@
 |---|---|---|---|---|
 | | | | | |
 
-状态顺序为 TODO → IN_PROGRESS → REVIEW_PENDING → ACCEPTED。需要修改时退回 REWORK，无法继续时记 BLOCKED。每次交接先确认上一位执行者已停止，再更新负责人和版本。
+新卡记 TODO，领取后记 IN_PROGRESS，交审后记 REVIEW_PENDING。验收通过记 ACCEPTED，未通过则在原卡上写明理由并记 REWORK。遇到无法继续的问题记 BLOCKED。
+
+READY 表示当前可领取。手动版由记录人核对项目已激活、该卡为 TODO 或 REWORK、前置任务均已验收、共享资源空闲，再让负责人领取。交接前确认上一位执行者已停止，更新负责人和版本。

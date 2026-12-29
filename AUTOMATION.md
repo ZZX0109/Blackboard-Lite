@@ -4,14 +4,16 @@
 
 ## 1 · 从演示到你的项目
 
-从工具包根目录执行 `python demo.py --keep office-demo` 可以获得已经验收的演示项目。查看其中的 `config/automation.json`、`config/backlog.json`、`adapters/office.py`、`status.html` 和 `logs/supervisor.jsonl`。请为正式工作另建实例。
+从工具包根目录执行 `python demo.py --keep dev-demo`。本地脚本模拟 GPT 在一次规划中发布 4 张卡，豆包、DeepSeek、GLM 和 HY4 依次或并行领取。演示的 `config/backlog.json` 为空，`plan_rounds=1`，实际规划逻辑见 `adapters/dev_team.py`。用 `status.html` 查看结果，用 `logs/audit.jsonl` 核对派单、返工和验收。
+
+下面介绍如何把同一套分工用于自己的项目。先建独立实例，选择手工预批清单或授权 GPT 规划。
 
 ```powershell
-python new.py ../my-project/agent_ops --local --project "产品手册" --goal "交付可复现的安装指南" --workers writer qa
+python new.py ../my-project/agent_ops --local --project "任务管理工具" --goal "实现可筛选的 CSV 导出" --workers doubao deepseek glm hy4
 Set-Location ../my-project/agent_ops
 ```
 
-以上示例使用可信本机模式。默认不带 `--local` 时，先配置 `BB_TOKEN_LEAD`、`BB_TOKEN_WRITER`、`BB_TOKEN_QA`，各值独立且不少于 16 个字符。总调度器需要 lead 以及它代为启动的各角色令牌。子进程会过滤其他角色的 `BB_TOKEN_*`，其余环境仍然继承。角色令牌是工具层校验，同一系统账户下无法防止绕过工具。只在可信代码、可信适配器与独立工作目录中使用。
+以上示例使用可信本机模式。默认不带 `--local` 时，先配置 `BB_TOKEN_LEAD`、`BB_TOKEN_DOUBAO`、`BB_TOKEN_DEEPSEEK`、`BB_TOKEN_GLM`、`BB_TOKEN_HY4`，各值独立且不少于 16 个字符。总调度器需要 lead 以及它代为启动的各角色令牌。子进程会过滤其他角色的 `BB_TOKEN_*`，其余环境仍然继承。角色令牌是工具层校验，同一系统账户下无法防止绕过工具。只在可信代码、可信适配器与独立工作目录中使用。
 
 ### 写好候选任务
 
@@ -19,10 +21,16 @@ Set-Location ../my-project/agent_ops
 
 ```json
 [
-  {"id":"GUIDE","owner":"writer","title":"写安装步骤","scope":"仅 ../docs/install.md","accept":"含安装、启动与卸载的实测命令","resource":"guide"},
-  {"id":"CHECK","owner":"qa","title":"复核安装步骤","scope":"只读安装页，写 evidence/check.md","accept":"对三条命令分别记录实测结果和限制","after":["GUIDE"]}
+  {"id":"SPEC","owner":"doubao","title":"定义 CSV 边界样例","scope":"仅 evidence/spec.json","accept":"覆盖中文、逗号和双引号"},
+  {"id":"CSV","owner":"deepseek","title":"实现 CSV 序列化","scope":"仅 ../src/task_csv.py 和独立证据文件","accept":"读回三列，内容逐字一致","after":["SPEC"]},
+  {"id":"CLI","owner":"glm","title":"实现状态筛选","scope":"仅 ../src/export_tasks.py 和独立证据文件","accept":"支持 --state 参数","after":["SPEC"]},
+  {"id":"QA","owner":"hy4","title":"端到端回归","scope":"只读源码，写 evidence/qa.md","accept":"全量、单项筛选、空结果均符合预期","after":["CSV","CLI"]}
 ]
 ```
+
+**预批清单和直接派单的区别**　使用这份候选清单时，调度器先将 `SPEC` 入板为 `TODO`。其余三张先留在清单里，等依赖验收通过、角色和资源可用、任务池降到设定水位，再由调度器按需入板。若你已经按首页示例手动添加了同一张 `SPEC`，调度器会按 ID 和规格核对并跳过。不要给同一 ID 填两种不同规格。
+
+让 GPT 主动规划时，先把 `backlog.json` 设为 `[]`，将下方 `plan_rounds` 改为 `1`，并告知 GPT 可用的角色 ID、项目范围和验收目标。GPT 可按依赖顺序一次发出全部四张 `TODO`，下游卡先等在黑板上。两种方式都要满足相同的 `READY` 条件才能领取。
 
 `scope` 约定了协作范围。请在执行器本身设置写入边界和工作区权限。工具不会根据这段文本建立操作系统沙箱。
 
@@ -32,7 +40,10 @@ Set-Location ../my-project/agent_ops
 
 ```json
 {
-  "handlers": {"lead":"adapters/cli.py","writer":"adapters/cli.py","qa":"adapters/cli.py"},
+  "handlers": {
+    "lead":"adapters/cli.py", "doubao":"adapters/cli.py", "deepseek":"adapters/cli.py",
+    "glm":"adapters/cli.py", "hy4":"adapters/cli.py"
+  },
   "hours": 8, "max_calls": 36, "max_parallel": 2,
   "low_water": 1, "target": 4, "plan_rounds": 0,
   "poll_seconds": 10, "idle_seconds": 0,
@@ -44,15 +55,17 @@ Set-Location ../my-project/agent_ops
 
 ```json
 {
-  "lead": ["D:/Tools/agent.exe", "run", "--stdin"],
-  "writer": ["D:/Tools/agent.exe", "run", "--stdin"],
-  "qa": ["D:/Tools/agent.exe", "run", "--stdin"]
+  "lead": ["D:/Tools/agent.exe", "--profile", "gpt", "--stdin"],
+  "doubao": ["D:/Tools/agent.exe", "--profile", "doubao", "--stdin"],
+  "deepseek": ["D:/Tools/agent.exe", "--profile", "deepseek", "--stdin"],
+  "glm": ["D:/Tools/agent.exe", "--profile", "glm", "--stdin"],
+  "hy4": ["D:/Tools/agent.exe", "--profile", "hy4", "--stdin"]
 }
 ```
 
-首项使用可信可执行文件的绝对路径，每个参数独立一项。桥接器通过标准输入传递 UTF-8 文本和待办，不解析自然语言回复。执行工具需要保留 `BB_*` 环境并实际调用控制器写进度。如果工具只能输出文本、会弹窗等待操作、剥离环境或异步派发，请用专门的适配器。先用短时、单次预算验证。禁止在配置中嵌入真实密钥。
+示例假设你已有一个按配置切换模型的本地执行工具。角色名不会自动连接对应服务，`--profile` 等参数也需要按你的实际工具替换。首项使用可信可执行文件的绝对路径，每个参数独立一项。桥接器通过标准输入传递 UTF-8 文本和待办，不解析自然语言回复。执行工具需要保留 `BB_*` 环境并实际调用控制器写进度。如果工具只能输出文本、会弹窗等待操作、剥离环境或异步派发，请用专门的适配器。先用短时、单次预算验证。禁止在配置中嵌入真实密钥。
 
-**编写自己的适配器** 时从标准输入读 JSON，目录为实例根。数据包含 `actor`、`goal`、`mode`、`version`、`actions`。可用 `BB_CTL`、`BB_ROOT`、`BB_ACTOR` 定位控制器、项目和角色。自动进程有 `BB_LEASE_KEY`，子进程要完整继承，不要持久化或复用。下列例子展示读取及领取方式，完整流程见工具包 `examples/office.py`。
+**编写自己的适配器** 时从标准输入读 JSON，目录为实例根。数据包含 `actor`、`goal`、`mode`、`version`、`actions`。可用 `BB_CTL`、`BB_ROOT`、`BB_ACTOR` 定位控制器、项目和角色。自动进程有 `BB_LEASE_KEY`，子进程要完整继承，不要持久化或复用。下列例子展示读取及领取方式，完整流程见工具包 `examples/dev_team.py`。
 
 ```python
 import json, os, subprocess, sys
@@ -94,7 +107,7 @@ python bin/watchdog.py start
 
 ## 3 · 调度规则
 
-- **补单**。ready 是已入板、上游均通过、资源空闲且有可用执行者的 TODO / REWORK 卡数。ready ≤ low_water 时，按依赖顺序从候选补到 target，最高 100。候选任务不会提前占用资源，领取时再次检查。取消过的 ID 不复活，缺失依赖的候选留在 waiting。
+- **READY 与补单**　手动领取时，负责人在 `ACTIVE` 黑板上可以领取所有已满足依赖、资源空闲的 `TODO` 或 `REWORK`。自动补单的 `ready` 数量还会排除没有配置适配器的角色，以及处于 `HELD` 或 `NO_PROGRESS` 的角色。`ready ≤ low_water` 时，按依赖顺序从候选补到 `target`，最高 100。候选任务不会提前占用资源，领取时再次检查。取消过的 ID 不复活，缺失依赖的候选留在 waiting。
 - **可选规划**。默认 `plan_rounds=0`，只按批准的清单补单。显式设为正数后，候选耗尽、库存低且 lead 无其他待办时，lead 会收到 `action=plan`。它可在授权目标内用 `add` 补足最多 target − ready 项，或用 `plan-done --actor lead --note "目标已满足"` 提前关闭本周期规划。规划失败或空返回会有限重试。新任务的内容与范围仍需由可信规划器约束。
 - **去重**。按角色对比目标和 actions。无变化的成功返回进入 NO_PROGRESS，避免重复烧额度。单角色串行，多角色上限为 max_parallel。收件箱可能有多张卡，适配器应优先处理原有工作。消息数据不能作为 shell 命令。
 - **预算**。每次启动前预扣一格 max_calls，失败和重试也算。总计时使用墙上时钟的绝对截止时间，关机期间仍计时。单个脚本受 timeout_seconds 限制。一个脚本可能发出多次模型请求，模型 token、实际金额与外部服务的重试由执行器另行设置上限。

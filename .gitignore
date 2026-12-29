@@ -12,6 +12,7 @@ __pycache__/
 /config/backlog.json
 /config/cli.json
 /office-demo/
+/dev-demo/
 .env
 .env.*
 *.log
